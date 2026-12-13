@@ -1,0 +1,6 @@
+# Secrets. Put the same names in Cloudflare (Worker > Settings > Variables and Secrets).
+HOUSE_KEY=pick-any-phrase-for-your-phones
+TMDB_KEY=your-free-key-from-themoviedb.org
+STICK_TOKEN=a-long-random-word-also-in-firestick/relay-token.txt
+# Optional: real IMDb ratings (free key at omdbapi.com)
+OMDB_KEY=

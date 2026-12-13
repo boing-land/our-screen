@@ -1,0 +1,35 @@
+# Our Screen · Cloudflare Worker settings. The KV store and the D1 database are created for you on the first deploy.
+name = "our-screen"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./public"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.css"]
+fallthrough = true
+
+[[kv_namespaces]]
+binding = "UI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "our-screen-data"
+migrations_dir = "migrations"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "REMOTE"
+class_name = "Remote"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Remote"]
+
+# Every minute: emergency alerts (only when a home spot is set). Once a day: titles you saved for when they stream.
+[triggers]
+crons = ["* * * * *", "13 16 * * *"]

@@ -1,0 +1,9 @@
+{
+  "name": "our-screen",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev"
+  },
+  "devDependencies": { "wrangler": "^4" }
+}

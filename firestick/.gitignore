@@ -1,0 +1,9 @@
+out/
+tools/
+server.txt
+relay-token.txt
+keystore-password.txt
+*.keystore
+lg-key.txt
+lg-pairing.json
+lg-host.txt

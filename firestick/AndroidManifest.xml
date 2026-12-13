@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- build.ps1 renames the app id (default land.boing.ourscreen.open). The Java code lives in land.boing.ourscreen. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="land.boing.ourscreen.tv"
+    android:versionCode="33"
+    android:versionName="0.33">
+
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="28" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- icon.png is the WIDE tile (logo mark with "Our Screen" under it). The Fire Stick's home screen
+         builds its tile from android:icon, so a square icon gets grey bars left and right. -->
+    <application
+        android:label="Our Screen"
+        android:icon="@drawable/icon"
+        android:banner="@drawable/icon"
+        android:usesCleartextTraffic="true"
+        android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+
+        <activity
+            android:name="land.boing.ourscreen.MainActivity"
+            android:icon="@drawable/icon"
+            android:banner="@drawable/icon"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Not open to other apps. Our Screen starts it itself; build.ps1 starts Our Screen. -->
+        <service android:name="land.boing.ourscreen.RemoteService" android:exported="false" />
+
+        <!-- Fresh start helper. It works Amazon's own Settings screen (Force stop, Clear cache) on your behalf.
+             Amazon shows no switch for it, so it is switched on once from the laptop (build.ps1 -Install does it). -->
+        <service
+            android:name="land.boing.ourscreen.FreshService"
+            android:label="Our Screen Fresh start"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/fresh_access" />
+        </service>
+
+        <!-- Lets the app see what is playing (position, title) and jump exactly 15 seconds back or forward.
+             Android only hands that to an app holding "notification access"; Amazon shows no switch for it,
+             so the laptop switches it on once (build.ps1 -Install does it). It reads no notifications. -->
+        <service
+            android:name="land.boing.ourscreen.MediaListener"
+            android:label="Our Screen playback"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <receiver android:name="land.boing.ourscreen.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
+
