@@ -4,7 +4,7 @@
 
 <p align="center"><b>Every streaming service inside one home screen. No more hopping from app to app.</b></p>
 
-<p align="center"><a href="https://boing.land/our-screen/"><b>boing.land/our-screen</b></a> · <a href="https://boing.land/our-screen/setup/">Set it up, step by step</a> · Free · Fire TV Stick</p>
+<p align="center"><a href="https://boing.land/our-screen/"><b>boing.land/our-screen</b></a> · <a href="https://boing.land/our-screen/#film">Watch it on a real TV</a> · <a href="https://boing.land/our-screen/setup/">Set it up, step by step</a> · Free · Fire TV Stick</p>
 
 ---
 
