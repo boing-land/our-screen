@@ -33,7 +33,7 @@ Works with Netflix, Prime Video, Disney+, Hulu, HBO Max, Apple TV, Paramount+, P
 
 - Never see a kind of film again. No cartoons, no horror: say it once and it is gone, for each person.
 - Block an actor. Nothing they are in shows up, film or show.
-- Hide the whole Marvel universe with one switch.
+- Hide superhero films and shows (Marvel, DC and the rest) with one switch.
 - Sticks to English-language titles, so no rows of films you would need subtitles for.
 - "Not interested" and it learns. "Not now" and it hides for a month.
 - Mark something as watched and it stops coming back.
