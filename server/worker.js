@@ -35,19 +35,21 @@ let CSS = { tv: '', m: '' };
 const COUNTRIES = [['US', 'United States', 'en'], ['GB', 'United Kingdom', 'en'], ['CA', 'Canada', 'en'], ['AU', 'Australia', 'en'], ['IE', 'Ireland', 'en'], ['NZ', 'New Zealand', 'en'], ['DK', 'Denmark', 'da'], ['SE', 'Sweden', 'sv'], ['NO', 'Norway', 'no'], ['FI', 'Finland', 'fi'], ['IS', 'Iceland', 'is'], ['FR', 'France', 'fr'], ['DE', 'Germany', 'de'], ['NL', 'Netherlands', 'nl'], ['BE', 'Belgium', 'nl'], ['ES', 'Spain', 'es'], ['IT', 'Italy', 'it'], ['MX', 'Mexico', 'es'], ['KR', 'South Korea', 'ko'], ['JP', 'Japan', 'ja'], ['IN', 'India', 'hi'], ['CN', 'China', 'zh']];
 const DEF_OC = ['US', 'GB'];
 const langsOf = (oc) => [...new Set(COUNTRIES.filter((x) => oc.includes(x[0])).map((x) => x[2]))];
-async function marvelIds(env, ctx) {
+// The superhero switch (Settings). Since 18 Dec 2026 it covers Marvel, DC and everything TMDB tags as a superhero title, not Marvel alone.
+// HERO_CO_M and HERO_CO_T are the Marvel and DC companies on TMDB (films, shows); HERO_KW is the superhero keyword and two related ones.
+const HERO_CO_M = '420|7505|19551|9993|128064|429|184898', HERO_CO_T = '420|7505|38679|9993|429|184898', HERO_KW = '9715|180547|229266';
+// The list of blocked titles sits in KV marvel:ids for 7 days. It is only read here. It is rebuilt in a request of its own
+// (/api/herowarm, asked for by a hidden image on Home), never inside a page: the rebuild takes up to 36 TMDB lookups.
+async function marvelIds(env) {
   const had = await env.UI.get('marvel:ids', 'json').catch(() => null);
-  const fresh = had && Date.now() - (had.at || 0) < 7 * 864e5;
-  const refresh = async () => {
-    const ids = [];
-    const pull = async (kind, comp, pages) => { for (let p = 1; p <= pages; p++) { const d = await tmdb(env, '/discover/' + kind, { with_companies: comp, sort_by: 'popularity.desc', include_adult: 'false', page: p }).catch(() => null); const rs = (d && d.results) || []; for (const x of rs) ids.push(kind + ':' + x.id); if (rs.length < 20) break; } };
-    await Promise.all([pull('movie', '420|7505|19551', 8), pull('tv', '420|7505|38679', 4)]);
-    if (ids.length > 20) await env.UI.put('marvel:ids', JSON.stringify({ at: Date.now(), ids })).catch(() => {});
-    return ids;
-  };
-  if (fresh) return had.ids;
-  if (had && ctx) { ctx.waitUntil(refresh().catch(() => {})); return had.ids; }
-  return await refresh().catch(() => (had ? had.ids : []));
+  return { ids: had && Array.isArray(had.ids) ? had.ids : [], stale: !(had && had.v === 2 && Date.now() - (had.at || 0) < 7 * 864e5) };
+}
+async function heroBuild(env) {
+  const ids = new Set();
+  const pull = async (kind, par, pages) => { for (let p = 1; p <= pages; p++) { const d = await tmdb(env, '/discover/' + kind, { ...par, sort_by: 'popularity.desc', include_adult: 'false', page: p }).catch(() => null); const rs = (d && d.results) || []; for (const x of rs) ids.add(kind + ':' + x.id); if (rs.length < 20) break; } };
+  await Promise.all([pull('movie', { with_companies: HERO_CO_M }, 10), pull('movie', { with_keywords: HERO_KW }, 16), pull('tv', { with_companies: HERO_CO_T }, 4), pull('tv', { with_keywords: HERO_KW }, 6)]);
+  if (ids.size > 20) await env.UI.put('marvel:ids', JSON.stringify({ v: 2, at: Date.now(), ids: [...ids] }));
+  return ids.size;
 }
 const isMarvel = (x, env) => !!(env.MARVEL && x && x.id && env.MARVEL.has((x.kind || x.media_type || 'movie') + ':' + x.id));
 function okOrigin(x, env) {
@@ -98,7 +100,7 @@ async function disco(env, kind, f, sid, page = 1, explicit = false) {
   const q = { watch_region: 'US', with_watch_providers: sid ? svc(sid).p.join('|') : allp(), with_watch_monetization_types: 'flatrate|free|ads', sort_by: 'popularity.desc', include_adult: 'false', language: 'en-US', page };
   if (kind === 'tv') q.without_genres = FLUFF.filter((g) => !(g === 10764 && env.NOREAL === false)).join(',');
   if (env.NOANIM && !explicit) { q.without_genres = [q.without_genres, f.without_genres, '16'].filter(Boolean).join(','); f = { ...f, without_genres: q.without_genres }; }
-  if (!f.with_companies && env.NOMARVEL) q.without_companies = kind === 'tv' ? '420|7505|38679' : '420|7505|19551';
+  if (env.NOMARVEL) { if (!f.with_companies) q.without_companies = kind === 'tv' ? HERO_CO_T : HERO_CO_M; if (!f.with_keywords) q.without_keywords = HERO_KW; }
   const d = await tmdb(env, '/discover/' + kind, { ...q, ...f }).catch(() => ({ results: [] }));
   return (d.results || []).filter((x) => (x.poster_path || x.backdrop_path) && !isMarvel({ ...x, kind }, env)).map((x) => ({ ...x, kind, svc: sid || null, src: 1 }));
 }
@@ -337,11 +339,11 @@ var cur=null,SEL='a[href],button,input:not([readonly])';
 function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0;}
 function all(){var sc=sh.classList.contains('open')?si:document;return [].slice.call(sc.querySelectorAll(SEL)).filter(vis).filter(function(e){return sc!==document||!e.closest('.sheet');});}
 var pft;function set(e){if(!e)return;if(cur)cur.classList.remove('f');cur=e;e.classList.add('f');clearTimeout(pft);if(e.matches('a.tile[data-t]'))pft=setTimeout(function(){pre(e)},250);if(e.tagName!=='INPUT')e.focus({preventScroll:true});
- if(e.closest('.sheet')){clearTimeout(window.__sf);if(e.closest('.pk-body>.btns')){si.scrollTo({top:0,behavior:'smooth'});window.__sf=setTimeout(function(){if(cur===e&&si.scrollTop>0)si.scrollTop=0;},520);return;}var rl2=e.closest('.rl');if(rl2){var ol=e.offsetLeft-rl2.offsetLeft,x2=ol-80;if(ol+e.offsetWidth>rl2.scrollLeft+rl2.clientWidth-80||ol-80<rl2.scrollLeft)rl2.scrollTo({left:Math.max(0,x2),behavior:'smooth'});}var rr=e.getBoundingClientRect(),sr=si.getBoundingClientRect();if(rr.bottom>sr.bottom-30||rr.top<sr.top+30)e.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'});window.__sf=setTimeout(function(){if(cur!==e)return;var a=e.getBoundingClientRect(),b2=si.getBoundingClientRect();if(a.bottom>b2.bottom-4||a.top<b2.top+4||a.right>b2.right-4||a.left<b2.left+4)e.scrollIntoView({block:'center',inline:'nearest'});},520);return;}
+ if(e.closest('.sheet')){clearTimeout(window.__sf);if(e.closest('.pk-body>.btns')){si.scrollTo({top:0,behavior:'smooth'});window.__sf=setTimeout(function(){if(cur===e&&si.scrollTop>0)si.scrollTop=0;},520);return;}var rl2=e.closest('.rl');if(rl2){var ol=e.offsetLeft-rl2.offsetLeft,x2=ol-80;rl2.scrollTo({left:Math.max(0,x2),behavior:'smooth'});}var rr=e.getBoundingClientRect(),sr=si.getBoundingClientRect();if(rr.bottom>sr.bottom-30||rr.top<sr.top+30)e.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'});window.__sf=setTimeout(function(){if(cur!==e)return;var a=e.getBoundingClientRect(),b2=si.getBoundingClientRect();if(a.bottom>b2.bottom-4||a.top<b2.top+4||a.right>b2.right-4||a.left<b2.left+4)e.scrollIntoView({block:'center',inline:'nearest'});},520);return;}
  if(e.closest('.topnav')||e.closest('.kb')){window.scrollTo({top:0,behavior:'smooth'});return;}
- var rl=e.closest('.rl');if(rl){var x=e.offsetLeft-80;if(e.offsetLeft+e.offsetWidth>rl.scrollLeft+rl.clientWidth-80||e.offsetLeft-80<rl.scrollLeft)rl.scrollTo({left:Math.max(0,x-0),behavior:'smooth'});}
+ var rl=e.closest('.rl');if(rl){rl.scrollTo({left:Math.max(0,e.offsetLeft-80),behavior:'smooth'});}
  var r=e.getBoundingClientRect(),z=parseFloat(document.documentElement.style.zoom||1),H=window.innerHeight/z;
- if(e.closest('.hero'))window.scrollTo({top:0,behavior:'smooth'});else if(r.top<140||r.bottom>H-40)window.scrollBy({top:r.top-(H*0.42),behavior:'smooth'});}
+ if(e.closest('.hero'))window.scrollTo({top:0,behavior:'smooth'});else{var sec=rl&&e.closest('main section.row');if(sec){var st=sec.getBoundingClientRect().top;if(Math.abs(st-96)>3)window.scrollBy({top:st-96,behavior:'smooth'});}else if(r.top<140||r.bottom>H-40)window.scrollBy({top:r.top-(H*0.42),behavior:'smooth'});}}
 function kbLines(out){var L=[];[].slice.call(out.querySelectorAll(SEL)).filter(vis).forEach(function(e){var r=e.getBoundingClientRect(),l=L[L.length-1];if(l&&Math.abs(l.top-r.top)<24)l.it.push(e);else L.push({top:r.top,bottom:r.bottom,it:[e]});});return L;}
 function kbGo(d){var w=document.querySelector('main .kbw');if(!w||sh.classList.contains('open'))return false;var kb=w.querySelector('.kb'),out=w.querySelector('.kb-out');if(!kb||!out)return false;
  var inKb=kb.contains(cur),inOut=out.contains(cur);
@@ -537,9 +539,10 @@ async function pageHome(c) {
   let h = null;
   const heroSvc = (d, k) => pinOf(env, k) || jwFix(whereFrom(((d['watch/providers'] || {}).results || {}).US), k).mine[0] || null;
   const T0 = await taste(c).catch(() => null);
+  const nope = (x) => !!(T0 && T0.veto && T0.veto(x.kind + ':' + x.id)); // "Not interested" teaches the rows (see nopeVeto)
   {
-    const S = env.S, inLists = (k) => S.our.has(k) || S.hide.has(k) || (S.played && S.played.has(k)) || S.together.has(k) || !!(env.OWNSET && env.OWNSET.has(k)) || Object.values(S.loved || {}).some((m) => m.has(k));
-    const okM = (x) => x && x.kind !== 'tv' && !(x.genre_ids || []).includes(16) && !inLists('movie:' + x.id) && !isMarvel({ ...x, kind: 'movie' }, env);
+    const S = env.S, inLists = (k) => S.our.has(k) || S.hide.has(k) || (S.watched && S.watched.has(k)) || (S.played && S.played.has(k)) || S.together.has(k) || !!(env.OWNSET && env.OWNSET.has(k)) || Object.values(S.loved || {}).some((m) => m.has(k));
+    const okM = (x) => x && x.kind !== 'tv' && !(x.genre_ids || []).includes(16) && !inLists('movie:' + x.id) && !isMarvel({ ...x, kind: 'movie' }, env) && !nope({ ...x, kind: 'movie' });
     const gm = new Map();
     try { for (const r of ((await env.DB.prepare('SELECT k,g FROM meta').all()).results || [])) gm.set(r.k, r.g ? String(r.g).split('.').map(Number) : []); } catch (e) {}
     const gw = new Map();
@@ -551,7 +554,7 @@ async function pageHome(c) {
     const fitL = (T0 ? [...(T0.forTwo || []), ...(T0.forMe || [])] : []).filter((x) => x.kind === 'movie').filter(okM);
     const fitIds = new Set(fitL.map((x) => String(x.id)));
     const score = (x) => { const gs = x.genre_ids || []; const gf = gs.length ? gs.reduce((a, g) => a + (gw.get(g) || 0), 0) / gs.length / top : 0; return gf * 3 + (x.vote_average || 0) / 2 + (fitIds.has(String(x.id)) ? 4 : 0) - (gs.some((g) => avoidsOf(S.u).includes(g)) ? 6 : 0); };
-    const pool = newRow.filter(okM).filter((x) => x.backdrop_path && (x.vote_average || 0) >= 6.3 && (x.vote_count || 0) >= 30).map((x) => [x, score(x)]).sort((p, q) => q[1] - p[1]).slice(0, 8).map((e) => [e[0], 'New movie']);
+    const pool = newRow.filter(okM).filter((x) => x.backdrop_path && (x.vote_average || 0) >= 6.3 && (x.vote_count || 0) >= 30).map((x) => [x, score(x)]).sort((p, q) => q[1] - p[1]).slice(0, 24).map((e) => [e[0], 'New movie']); // the best 24 take turns (18 Dec 2026; it was 8)
     if (pool.length < 4) { const had = new Set(pool.map((p) => p[0].id)); for (const x of [...fitL, ...both.filter(okM)]) { if (pool.length >= 8) break; if (!had.has(x.id)) { had.add(x.id); pool.push([x, 'Movie pick']); } } }
     const tryM = async (x, tag) => {
       const d = await tmdb(env, '/movie/' + x.id, { append_to_response: 'watch/providers' }).catch(() => null);
@@ -559,7 +562,7 @@ async function pageHome(c) {
       const sv = heroSvc(d, 'movie:' + x.id);
       if (sv) h = { x: { ...d, kind: 'movie' }, ep: null, tag, svc: sv, meta: [esc(yearOf(d)), esc(fmtRun(d.runtime)), esc((d.genres || []).slice(0, 2).map((g) => g.name).join(', '))].filter(Boolean).join(' · ') };
     };
-    const start = pool.length ? Math.floor(Date.now() / 72e5) % pool.length : 0;
+    const start = pool.length ? Math.floor(Date.now() / 12e5) % pool.length : 0; // a new one every 20 minutes (it was 2 hours)
     for (let n = 0; n < Math.min(6, pool.length) && !h; n++) { const [x, tag] = pool[(start + n) % pool.length]; await tryM(x, tag); }
     for (const x of popMov.filter(okM).slice(0, 3)) { if (h) break; await tryM(x, 'Movie pick'); }
     // The film at the top is not repeated in the suggestion rows under it.
@@ -580,8 +583,9 @@ async function pageHome(c) {
   main += row(c, 'Queue', (await queueSorted(c)).map(asTile).slice(0, 12), 'poster', { all: L(c, '/list'), keep: 1 });
   main += row(c, 'Keep watching', [...env.S.played.values()].sort((x, y) => y.at - x.at).slice(0, 12).map((r) => ({ ...asTile(r), svc: xj(r.extra).svc || null })), 'wide', { kw: 1 });
   if (c.__arrwarm) main += '<img src="' + L(c, '/api/arrwarm') + '" alt="" width="1" height="1" style="position:absolute;opacity:0;pointer-events:none">';
-  main += row(c, 'New on your services', uniq(newRow), c.tv ? 'wide' : 'poster', { all: L(c, '/browse?k=movie&r=1') });
-  main += row(c, 'Popular on your services', uniq(popMov.filter(onMine)), 'poster', { all: L(c, '/browse?k=movie&r=0') });
+  if (c.env.__heroStale) main += '<img src="' + L(c, '/api/herowarm') + '" alt="" width="1" height="1" style="position:absolute;opacity:0;pointer-events:none">';
+  main += row(c, 'New on your services', uniq(newRow.filter((x) => !nope(x))), c.tv ? 'wide' : 'poster', { all: L(c, '/browse?k=movie&r=1') });
+  main += row(c, 'Popular on your services', uniq(popMov.filter((x) => onMine(x) && !nope(x))), 'poster', { all: L(c, '/browse?k=movie&r=0') });
   const T = T0;
   if (T) {
     const lovesBoth = Object.keys(env.S.loved).filter((w) => env.S.loved[w].size).length > 1;
@@ -596,20 +600,7 @@ async function pageHome(c) {
   // The Watch together row is gone with the whole feature (see loadState).
   const mineNew = await myNewEpisodes(c).catch(() => []);
   if (mineNew.length) main += `<section class="row"><div class="rh"><h2>New episodes of your shows</h2></div><div class="rl">${mineNew.map((x) => tile(c, x, 'wide', { sub: x.sub2 })).join('')}</div></section>`;
-  {
-    const yl = await ytList(c.env);
-    const ys = new Set(yl.map((x) => x.vid));
-    if (yl.length) main += '<section class="row"><div class="rh"><h2>My YouTube list</h2></div><div class="rl">' + yl.map((v) => ytTile(c, v, true)).join('') + '</div></section>';
-    {
-      const yw = ((await c.env.DB.prepare("SELECT tid, title, poster, extra FROM items WHERE list='ytw' ORDER BY at DESC LIMIT 15").all().catch(() => ({}))).results || []);
-      if (yw.length) {
-        const nx = await ytNext(c.env, yw[0]).catch(() => null);
-        const watched = new Set(yw.map((r) => xj(r.extra).vid));
-        const tiles = (nx && !watched.has(nx.vid) ? ytTile(c, nx, ys.has(nx.vid), 'Next episode') : '') + yw.map((r) => { const ex = xj(r.extra); return ytOk(ex.vid) ? ytTile(c, { vid: ex.vid, t: r.title, ch: ex.ch || '' }, ys.has(ex.vid)) : '<a class="tile wide" href="#" data-play="yt:' + r.tid + ':youtube"><span class="pic"><span class="pt">' + esc(r.title) + '</span></span><span class="cap">' + esc(r.title) + '</span><span class="sub">' + esc(ex.ch || '') + '</span></a>'; }).join('');
-        main += '<section class="row"><div class="rh"><h2>YouTube recently watched</h2></div><div class="rl">' + tiles + '</div></section>';
-      }
-    }
-  }
+  // The two YouTube rows ("My YouTube list", "YouTube recently watched") are off Home since 18 Dec 2026. YouTube itself stays where it was (News, Various).
   {
     const today = new Date().toISOString().slice(0, 10);
     const cs = (await comingSoon(c.env, c.ctx).catch(() => [])).filter((x) => x.date >= today && okOrigin(x, c.env) && !c.env.S.hide.has('movie:' + x.id) && !c.env.S.waiting.has('movie:' + x.id) && !c.env.S.our.has('movie:' + x.id) && (x.genre_ids || []).length && !/\bvs\.?\s|\bWWE\b|\bUFC\b|\bRaw\b|Rematch|Countdown Concert/i.test(x.title || ''));
@@ -692,12 +683,19 @@ function f1RaceWeekend(f1) {
 async function pageBrowse(c, kind, sid) {
   const env = c.env;
   const defs = rowsFor(kind);
-  const lists = await Promise.all(defs.map(async (d) => { const q = await rowQuery(env, d).catch(() => null); return q ? disco(env, kind, q, sid) : []; }));
+  // Rows after the first two show a different TMDB page (1 to 3) every 12 hours, so they are not the same 20 titles every day (18 Dec 2026).
+  // A page with fewer than 8 titles falls back to page 1. At most 20 such second lookups a page: Cloudflare's free plan allows about 50 outside lookups per request.
+  const turn = Math.floor(Date.now() / 432e5);
+  let spare = 20;
+  const veto = nopeVeto(env, await recsCache(env), !!env.S.u); // "Not interested" teaches the rows (see nopeVeto)
+  const lists = await Promise.all(defs.map(async (d, i) => { const q = await rowQuery(env, d).catch(() => null); if (!q) return []; const pg = i < 2 ? 1 : 1 + (turn + i) % 3; let l = await disco(env, kind, q, sid, pg); if (l.length < 8 && pg > 1 && spare-- > 0) l = await disco(env, kind, q, sid, 1); return l.filter((x) => !veto(kind + ':' + x.id)); }));
   const pop = lists[0];
   const f1d = kind === 'tv' && (!sid || sid === 'appletv') ? await f1Weekend(env).catch(() => null) : null;
   const f1on = !!(f1d && f1d.ev && f1d.ev.length);
   const f1top = f1on && f1RaceWeekend(f1d);
-  const hx = f1top ? null : pop.find((x) => x.backdrop_path && !env.S.hide.has(kind + ':' + x.id));
+  // The top spot takes turns through the 16 most popular titles not seen, queued or hidden, a new one every 20 minutes (it was always number 1).
+  const hpool = pop.filter((x) => { const k = kind + ':' + x.id; return x.backdrop_path && !env.S.hide.has(k) && !env.S.our.has(k) && !(env.S.watched && env.S.watched.has(k)) && !(env.S.played && env.S.played.has(k)); }).slice(0, 16);
+  const hx = f1top || !hpool.length ? null : hpool[Math.floor(Date.now() / 12e5) % hpool.length];
   const word = kind === 'movie' ? 'Movies' : 'Shows';
   let main = c.tv ? '' : `<h1 class="ph">${word}</h1>${chips(c, kind, sid)}`;
   if (hx) {
@@ -727,10 +725,11 @@ async function pageGrid(c, url) {
   const rq = await rowQuery(c.env, def).catch(() => null);
   const f = () => ({ ...(rq || {}) });
   const [a, b] = rq ? await Promise.all([disco(c.env, kind, f(), sid, p * 2 - 1), disco(c.env, kind, f(), sid, p * 2)]) : [[], []];
-  const items = a.concat(b);
+  const veto = nopeVeto(c.env, await recsCache(c.env), !!c.env.S.u), raw = a.concat(b);
+  const items = raw.filter((x) => !veto(kind + ':' + x.id));
   const word = kind === 'movie' ? 'movies' : 'shows';
   const q = (np) => L(c, `/browse?k=${kind}&r=${r}${sid ? '&s=' + sid : ''}&p=${np}`);
-  const main = `<h1 class="ph">${esc(title)} <span>${word}${sid ? ' on ' + esc(svc(sid).name) : ''}</span></h1><div class="grid">${items.map((x) => tile(c, x, 'poster')).join('')}</div><div class="pager">${p > 1 ? `<a class="btn" href="${q(p - 1)}">Back</a>` : ''}${items.length >= 38 ? `<a class="btn play" href="${q(p + 1)}">Show more</a>` : ''}</div>${credit()}`;
+  const main = `<h1 class="ph">${esc(title)} <span>${word}${sid ? ' on ' + esc(svc(sid).name) : ''}</span></h1><div class="grid">${items.map((x) => tile(c, x, 'poster')).join('')}</div><div class="pager">${p > 1 ? `<a class="btn" href="${q(p - 1)}">Back</a>` : ''}${raw.length >= 38 ? `<a class="btn play" href="${q(p + 1)}">Show more</a>` : ''}</div>${credit()}`;
   return shell(c, title, main, { back: true, tab: c.tv ? (kind === 'movie' ? 'movies' : 'shows') : 'browse', pad: true });
 }
 
@@ -1790,7 +1789,7 @@ function pageSettings(c) {
   const sicon = (s) => `<img class="li-i" src="${IMG}w154${s.logo}" alt="">`;
   const nicon = (n) => n.img ? `<img class="li-i news${n.contain ? ' contain' : ''}" src="${n.img}" alt="">` : `<span class="li-i news txtl">${esc(n.name)}</span>`;
   const who = c.tv ? '' : `<h2 class="sl">Who's watching</h2><div class="list"><a class="li" href="/m/who?next=/m/settings"><span class="who-s" style="background:${PCOL[S.u] || '#3a3c45'}">${esc((PEOPLE[S.u] || '?')[0])}</span><span class="n">${esc(nm(S.u))}<small>This phone is ${esc(nm(S.u))}'s. Tap to switch</small></span><span class="chev">›</span></a></div>`;
-  const main = `<h1 class="ph">Settings</h1><div class="setwrap"><section>${who}<h2 class="sl">My channels</h2><p class="intro">Add or remove a service or news app. It shows up, or disappears, everywhere on Our Screen, for everyone in the house.</p><a class="addc" href="${L(c, '/settings/add')}" data-first>${ICON.plus}Add a channel</a><h3 class="sl">Streaming services · ${SERVICES.length}</h3><div class="list">${SERVICES.map((s) => `<div class="li">${sicon(s)}<span class="n">${esc(s.name)}</span>${rm('svc:' + s.id, s.name)}</div>`).join('')}</div><h3 class="sl">News and video · ${NEWS.length}</h3><div class="list">${NEWS.map((n) => `<div class="li">${nicon(n)}<span class="n">${esc(n.name)}</span>${rm('news:' + n.id, n.name)}</div>`).join('')}</div></section><section><h2 class="sl" id="countries">Countries</h2><p class="intro">Only movies and shows from the countries switched on are shown, for everyone in the house. Search still finds anything you type by name.</p><div class="list">${COUNTRIES.map(([k, n]) => { const on = c.env.OC.includes(k); return `<a class="li tg" href="${L(c, '/settings/country?c=' + k + '&on=' + (on ? 0 : 1))}"><span class="n">${esc(n)}</span><span class="sw${on ? ' on' : ''}"><i></i></span></a>`; }).join('')}</div><h2 class="sl" id="anim">Animation</h2><div class="list"><a class="li tg" href="${L(c, '/settings/anim?on=' + (c.env.NOANIM ? 1 : 0))}"><span class="n">Animated movies and shows<small>When off, cartoons and animated films are left out everywhere. Search still finds them by name.</small></span><span class="sw${c.env.NOANIM ? '' : ' on'}"><i></i></span></a></div><h2 class="sl" id="real">Reality TV</h2><div class="list"><a class="li tg" href="${L(c, '/settings/real?on=' + (c.env.NOREAL ? 1 : 0))}"><span class="n">Reality shows<small>When off, reality TV is left out everywhere. Search still finds it by name.</small></span><span class="sw${c.env.NOREAL ? '' : ' on'}"><i></i></span></a></div><h2 class="sl">People and home</h2><div class="list"><a class="li" href="/m/setup"><span class="n">${esc(PROFILES.map((p) => p.name).join(', '))}<small>${Math.abs(+HOME.lat) > 0 ? 'Emergency alerts on for ' + esc(HOME.place || 'your home') : 'Emergency alerts off: no home spot set'}</small></span><span class="chev">›</span></a></div>${c.env.AI ? `<h2 class="sl" id="ai">AI picks</h2><div class="list"><a class="li tg" href="${L(c, '/settings/ai?on=' + (c.env.S.prefs.aipicks === true ? 0 : 1))}"><span class="n">A row picked by AI for each person<small>Uses a little of your Cloudflare Workers AI allowance once a day.</small></span><span class="sw${c.env.S.prefs.aipicks === true ? ' on' : ''}"><i></i></span></a></div>` : ''}<h2 class="sl" id="marvel">Marvel</h2><div class="list"><a class="li tg" href="${L(c, '/settings/marvel?on=' + (c.env.NOMARVEL ? 0 : 1))}"><span class="n">Hide Marvel movies and shows<small>When on, the Marvel universe is left out everywhere. Search still finds it by name.</small></span><span class="sw${c.env.NOMARVEL ? ' on' : ''}"><i></i></span></a></div><h2 class="sl">Fire Stick</h2><a class="addc reset" href="#" data-fresh>${ICON.reset}Fresh start: stop all apps and empty their cache</a><h2 class="sl">More</h2><div class="list"><a class="li" href="${L(c, '/list?l=waiting')}"><span class="n">Saved for when it streams<small>${S.waiting.size ? S.waiting.size + (S.waiting.size === 1 ? ' title' : ' titles') + ' not out yet' : 'Titles you saved before they were out'}</small></span><span class="chev">›</span></a><a class="li" href="${L(c, '/settings/never')}"><span class="n">Hidden titles<small>${S.hideWhy.size ? S.hideWhy.size + (S.hideWhy.size === 1 ? ' title' : ' titles') + ' hidden' : 'Titles you hid'}</small></span><span class="chev">›</span></a><a class="li" href="${L(c, '/settings/blocked')}"><span class="n">Blocked actors<small>${S.blocked.length ? S.blocked.map((b) => esc(b.name)).slice(0, 3).join(', ') + (S.blocked.length > 3 ? ' and ' + (S.blocked.length - 3) + ' more' : '') : 'Never show anything with them'}</small></span><span class="chev">›</span></a></div><h2 class="sl">About</h2><p class="intro">Our Screen is free for personal use and its code is open, made at boing.land. This product uses the TMDB API but is not endorsed or certified by TMDB. Where-to-watch data is provided by JustWatch through TMDB.</p></section></div>`;
+  const main = `<h1 class="ph">Settings</h1><div class="setwrap"><section>${who}<h2 class="sl">My channels</h2><p class="intro">Add or remove a service or news app. It shows up, or disappears, everywhere on Our Screen, for everyone in the house.</p><a class="addc" href="${L(c, '/settings/add')}" data-first>${ICON.plus}Add a channel</a><h3 class="sl">Streaming services · ${SERVICES.length}</h3><div class="list">${SERVICES.map((s) => `<div class="li">${sicon(s)}<span class="n">${esc(s.name)}</span>${rm('svc:' + s.id, s.name)}</div>`).join('')}</div><h3 class="sl">News and video · ${NEWS.length}</h3><div class="list">${NEWS.map((n) => `<div class="li">${nicon(n)}<span class="n">${esc(n.name)}</span>${rm('news:' + n.id, n.name)}</div>`).join('')}</div></section><section><h2 class="sl" id="countries">Countries</h2><p class="intro">Only movies and shows from the countries switched on are shown, for everyone in the house. Search still finds anything you type by name.</p><div class="list">${COUNTRIES.map(([k, n]) => { const on = c.env.OC.includes(k); return `<a class="li tg" href="${L(c, '/settings/country?c=' + k + '&on=' + (on ? 0 : 1))}"><span class="n">${esc(n)}</span><span class="sw${on ? ' on' : ''}"><i></i></span></a>`; }).join('')}</div><h2 class="sl" id="anim">Animation</h2><div class="list"><a class="li tg" href="${L(c, '/settings/anim?on=' + (c.env.NOANIM ? 1 : 0))}"><span class="n">Animated movies and shows<small>When off, cartoons and animated films are left out everywhere. Search still finds them by name.</small></span><span class="sw${c.env.NOANIM ? '' : ' on'}"><i></i></span></a></div><h2 class="sl" id="real">Reality TV</h2><div class="list"><a class="li tg" href="${L(c, '/settings/real?on=' + (c.env.NOREAL ? 1 : 0))}"><span class="n">Reality shows<small>When off, reality TV is left out everywhere. Search still finds it by name.</small></span><span class="sw${c.env.NOREAL ? '' : ' on'}"><i></i></span></a></div><h2 class="sl">People and home</h2><div class="list"><a class="li" href="/m/setup"><span class="n">${esc(PROFILES.map((p) => p.name).join(', '))}<small>${Math.abs(+HOME.lat) > 0 ? 'Emergency alerts on for ' + esc(HOME.place || 'your home') : 'Emergency alerts off: no home spot set'}</small></span><span class="chev">›</span></a></div>${c.env.AI ? `<h2 class="sl" id="ai">AI picks</h2><div class="list"><a class="li tg" href="${L(c, '/settings/ai?on=' + (c.env.S.prefs.aipicks === true ? 0 : 1))}"><span class="n">A row picked by AI for each person<small>Uses a little of your Cloudflare Workers AI allowance once a day.</small></span><span class="sw${c.env.S.prefs.aipicks === true ? ' on' : ''}"><i></i></span></a></div>` : ''}<h2 class="sl" id="marvel">Superheroes</h2><div class="list"><a class="li tg" href="${L(c, '/settings/marvel?on=' + (c.env.NOMARVEL ? 0 : 1))}"><span class="n">Hide superhero movies and shows<small>When on, Marvel, DC and other superhero titles are left out everywhere. Search still finds them by name.</small></span><span class="sw${c.env.NOMARVEL ? ' on' : ''}"><i></i></span></a></div><h2 class="sl">Fire Stick</h2><a class="addc reset" href="#" data-fresh>${ICON.reset}Fresh start: stop all apps and empty their cache</a><h2 class="sl">More</h2><div class="list"><a class="li" href="${L(c, '/list?l=waiting')}"><span class="n">Saved for when it streams<small>${S.waiting.size ? S.waiting.size + (S.waiting.size === 1 ? ' title' : ' titles') + ' not out yet' : 'Titles you saved before they were out'}</small></span><span class="chev">›</span></a><a class="li" href="${L(c, '/settings/never')}"><span class="n">Hidden titles<small>${S.hideWhy.size ? S.hideWhy.size + (S.hideWhy.size === 1 ? ' title' : ' titles') + ' hidden' : 'Titles you hid'}</small></span><span class="chev">›</span></a><a class="li" href="${L(c, '/settings/blocked')}"><span class="n">Blocked actors<small>${S.blocked.length ? S.blocked.map((b) => esc(b.name)).slice(0, 3).join(', ') + (S.blocked.length > 3 ? ' and ' + (S.blocked.length - 3) + ' more' : '') : 'Never show anything with them'}</small></span><span class="chev">›</span></a></div><h2 class="sl">About</h2><p class="intro">Our Screen is free for personal use and its code is open, made at boing.land. This product uses the TMDB API but is not endorsed or certified by TMDB. Where-to-watch data is provided by JustWatch through TMDB.</p></section></div>`;
   return shell(c, 'Settings', main, { back: true, tab: 'settings', pad: true });
 }
 
@@ -1892,6 +1891,12 @@ window.__unplay=function(a){var k=a.getAttribute('data-t');if(!k)return;
  if(TV&&window.__set&&window.__cur&&window.__cur()===a){var n=a.nextElementSibling||a.previousElementSibling;if(n&&n.tagName==='A')window.__set(n);}
  a.classList.add('gone');setTimeout(function(){if(a.classList.contains('gone'))a.style.display='none';},280);
  fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:'unplay',k:k,on:true})}).then(function(r){return r.json()}).then(function(r){toast((r&&r.msg)||'Removed from Keep watching');}).catch(function(){a.classList.remove('gone');a.style.display='';toast('No connection, try again');});};
+window.__unq=function(a){var k=a.getAttribute('data-t');if(!k)return;
+ var inQ=function(x){var sec=x.closest('section.row'),h=sec&&sec.querySelector('h2');if(h)return h.textContent==='Queue';return location.pathname.slice(-5)==='/list'&&(location.search.indexOf('l=')<0||location.search.indexOf('l=our')>=0);};
+ var ts=[].slice.call(document.querySelectorAll('a.tile[data-t="'+k+'"]'));
+ if(TV&&window.__set&&window.__cur&&window.__cur()===a&&inQ(a)){var n=a.nextElementSibling||a.previousElementSibling;if(n&&n.tagName==='A')window.__set(n);}
+ ts.forEach(function(x){x.removeAttribute('data-q');if(inQ(x)){x.classList.add('gone');setTimeout(function(){if(x.classList.contains('gone'))x.style.display='none';},280);}});
+ fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:'our',k:k,on:false})}).then(function(r){return r.json()}).then(function(){toast('Removed from Queue');}).catch(function(){ts.forEach(function(x){x.setAttribute('data-q','');x.classList.remove('gone');x.style.display='';});toast('No connection, try again');});};
 window.__watched=function(a,w){var k=a.getAttribute('data-t');if(!k)return;var on=w==='watched';fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:'watched',k:k,on:on})}).then(function(r){return r.json()}).then(function(r){[].slice.call(document.querySelectorAll('a.tile[data-t="'+k+'"]')).forEach(function(x){if(on)x.setAttribute('data-sn','');else x.removeAttribute('data-sn');});toast((r&&r.msg)||(on?'Marked as watched':'Marked as not watched'));}).catch(function(){toast('No connection, try again');});};
 window.__hideTile=function(a,act){act=act||'never';var k=a.getAttribute('data-t');if(!k)return;var all=[].slice.call(document.querySelectorAll('a.tile[data-t="'+k+'"]'));
  if(TV&&window.__set&&window.__cur&&all.indexOf(window.__cur())>=0){var n=a.nextElementSibling||a.previousElementSibling;if(n&&n.tagName==='A')window.__set(n);}
@@ -1906,13 +1911,13 @@ window.__askForever=function(a){var cap=a.querySelector('.cap');if(!sh.classList
 window.__askMenuTV=function(a){var cap=a.querySelector('.cap'),h=a.getAttribute('data-h');
 var keep=(a.closest&&a.closest('.sheet')&&sh.classList.contains('open'))?{h:si.innerHTML,top:si.scrollTop,k:a.getAttribute('data-t'),b:back}:null;if(!keep)back=window.__cur&&window.__cur();
 function putBack(){window.__menuBack=null;si.innerHTML=keep.h;si.scrollTop=keep.top;back=keep.b;try{tintSheet();}catch(q){}var ts=si.querySelectorAll('a.tile[data-t]'),t2=null,i;for(i=0;i<ts.length;i++)if(ts[i].getAttribute('data-t')===keep.k){t2=ts[i];break;}if(window.__set)window.__set(t2||si.querySelector('[data-first]')||si.querySelector('a'));return t2;}
-si.innerHTML='<div class="cf"><h2>'+esc2(cap?cap.textContent:'This title')+'</h2>'+(h?'<p>It is hidden right now.</p><div class="cf-m"><a class="btn" href="#" data-m="back">Bring it back</a><a class="btn" href="#" data-close>Cancel</a></div>':'<p>Not interested teaches Our Screen your taste. Not now hides it for a month.</p><div class="cf-m">'+(a.hasAttribute('data-kw')&&!keep?'<a class="btn" href="#" data-m="unplay">Remove from Keep watching</a>':'')+'<a class="btn" href="#" data-m="nope">Not interested</a><a class="btn" href="#" data-m="snooze">Not now</a>'+(a.hasAttribute('data-sn')?'<a class="btn" href="#" data-m="unwatched">Mark as not watched</a>':'<a class="btn" href="#" data-m="watched">Mark as watched</a>')+'<a class="btn danger" href="#" data-m="never">Remove forever</a>'+'<a class="btn" href="#" '+(keep?'data-m="cancel"':'data-close')+'>Cancel</a></div>')+'</div>';
+si.innerHTML='<div class="cf"><h2>'+esc2(cap?cap.textContent:'This title')+'</h2>'+(h?'<p>It is hidden right now.</p><div class="cf-m"><a class="btn" href="#" data-m="back">Bring it back</a><a class="btn" href="#" data-close>Cancel</a></div>':'<p>Not interested teaches Our Screen your taste. Not now hides it for a month.</p><div class="cf-m">'+(a.hasAttribute('data-kw')&&!keep?'<a class="btn" href="#" data-m="unplay">Remove from Keep watching</a>':'')+(a.hasAttribute('data-q')&&!keep?'<a class="btn" href="#" data-m="unq">Remove from Queue</a>':'')+'<a class="btn" href="#" data-m="nope">Not interested</a><a class="btn" href="#" data-m="snooze">Not now</a>'+(a.hasAttribute('data-sn')?'<a class="btn" href="#" data-m="unwatched">Mark as not watched</a>':'<a class="btn" href="#" data-m="watched">Mark as watched</a>')+'<a class="btn danger" href="#" data-m="never">Remove forever</a>'+'<a class="btn" href="#" '+(keep?'data-m="cancel"':'data-close')+'>Cancel</a></div>')+'</div>';
 sh.classList.add('open');document.body.classList.add('lock');window.__menuBack=keep?putBack:null;
 si.querySelector('.cf-m').addEventListener('click',function(ev){var m=ev.target.closest('[data-m]');if(!m)return;ev.preventDefault();ev.stopPropagation();var w=m.getAttribute('data-m');
 if(w==='never'){if(!keep){window.__askForever(a);return;}if(!m.__sure){m.__sure=1;m.textContent='Press again to remove forever';return;}}
 if(w==='watched'||w==='unwatched'){if(keep)putBack();else closeSheet();window.__watched(a,w);return;}if(keep){var t2=putBack();if((w==='nope'||w==='snooze'||w==='never')&&t2)window.__hideTile(t2,w);return;}
 closeSheet();
-if(w==='unplay'){window.__unplay(a);return;}
+if(w==='unq'){window.__unq(a);return;}if(w==='unplay'){window.__unplay(a);return;}
 if(w==='back'){var k=a.getAttribute('data-t');fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:h==='never'?'never':'nope',k:k,on:false})}).then(function(r){return r.json()}).then(function(){[].slice.call(document.querySelectorAll('a.tile[data-t="'+k+'"]')).forEach(function(x){x.classList.add('gone');setTimeout(function(){x.style.display='none';},280);});toast('It is back');}).catch(function(){toast('No connection, try again');});return;}
 window.__hideTile(a,w);});
 if(TV&&window.__set)window.__set(si.querySelector('[data-m]'));};
@@ -1920,7 +1925,7 @@ if(TV&&window.__set)window.__set(si.querySelector('[data-m]'));};
 window.__askHide=function(a){if(TV){window.__askMenuTV(a);return;}
 var h=a.getAttribute('data-h'),k=a.getAttribute('data-t');var old=document.getElementById('hb');if(old)old.remove();
 var w=document.createElement('div');w.id='hb';w.className='hb';
-w.innerHTML='<div class="hb-x"></div><div class="hb-b">'+(h?'<a href="#" data-m="back">Bring it back</a>':(a.hasAttribute('data-q')?'<a href="#" data-m="top">Move to top of Queue</a>':'')+(a.hasAttribute('data-kw')?'<a href="#" data-m="unplay">Remove from Keep watching</a>':'')+'<a href="#" data-m="nope">Not interested</a><a href="#" data-m="snooze">Not now</a>'+(a.hasAttribute('data-sn')?'<a href="#" data-m="unwatched">Mark as not watched</a>':'<a href="#" data-m="watched">Mark as watched</a>')+'<a href="#" class="dg" data-m="never">Remove forever</a>')+'<i></i></div>';
+w.innerHTML='<div class="hb-x"></div><div class="hb-b">'+(h?'<a href="#" data-m="back">Bring it back</a>':(a.hasAttribute('data-q')?'<a href="#" data-m="top">Move to top of Queue</a>':'')+(a.hasAttribute('data-q')?'<a href="#" data-m="unq">Remove from Queue</a>':'')+(a.hasAttribute('data-kw')?'<a href="#" data-m="unplay">Remove from Keep watching</a>':'')+'<a href="#" data-m="nope">Not interested</a><a href="#" data-m="snooze">Not now</a>'+(a.hasAttribute('data-sn')?'<a href="#" data-m="unwatched">Mark as not watched</a>':'<a href="#" data-m="watched">Mark as watched</a>')+'<a href="#" class="dg" data-m="never">Remove forever</a>')+'<i></i></div>';
 document.body.appendChild(w);document.body.classList.add('lock');
 var bx=w.querySelector('.hb-b'),tip=bx.querySelector('i'),r=(a.querySelector('.pic')||a).getBoundingClientRect(),W=bx.offsetWidth,H=bx.offsetHeight,vw=document.documentElement.clientWidth;
 var left=Math.max(12,Math.min(vw-W-12,r.left+r.width/2-W/2)),top=r.top-H-14,below=top<54;if(below)top=Math.min(r.bottom+14,window.innerHeight-H-24);
@@ -1929,7 +1934,7 @@ function shut(){w.remove();if(!sh.classList.contains('open'))document.body.class
 w.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();var m=ev.target.closest('[data-m]');if(!m){shut();return;}var v=m.getAttribute('data-m');buzz();
 if(v==='never'&&!m.__sure){m.__sure=1;m.textContent='Tap again to remove forever';return;}
 shut();
-if(v==='watched'||v==='unwatched'){window.__watched(a,v);return;}if(v==='unplay'){window.__unplay(a);return;}
+if(v==='watched'||v==='unwatched'){window.__watched(a,v);return;}if(v==='unq'){window.__unq(a);return;}if(v==='unplay'){window.__unplay(a);return;}
 if(v==='top'){fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:'top',k:k,on:true})}).then(function(r){return r.json()}).then(function(r){toast((r&&r.msg)||'Moved');setTimeout(function(){location.reload()},700);}).catch(function(){toast('No connection, try again');});return;}
 if(v==='back'){fetch(BASE+'/api/act',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({a:h==='never'?'never':'nope',k:k,on:false})}).then(function(r){return r.json()}).then(function(){[].slice.call(document.querySelectorAll('a.tile[data-t="'+k+'"]')).forEach(function(x){x.classList.add('gone');setTimeout(function(){x.style.display='none';},280);});toast('It is back');}).catch(function(){toast('No connection, try again');});return;}
 window.__hideTile(a,v);});};
@@ -1986,10 +1991,10 @@ if(location.pathname.indexOf('/m')===0){var fq=null,findSay=function(v){try{sess
 document.addEventListener('input',function(e){var i=e.target;if(!i||!i.matches||!i.matches('main .sbox input'))return;clearTimeout(fq);fq=setTimeout(function(){findSay(i.value);},150);},true);
 var fi=document.querySelector('main .sbox input');if(fi&&fi.value){var fl='';try{fl=sessionStorage.getItem('os_find')||'';}catch(x){}if(fl!==fi.value)findSay(fi.value);}}
 var kbm=location.search.match(/[?&]kb=([^&]*)/);if(kbm){var c0=document.querySelector('.sheet .rmc'),i0=c0&&c0.querySelector('.rm-type input');if(i0){c0.classList.add('typing');i0.value=decodeURIComponent(kbm[1]);i0.parentNode.classList.toggle('has',!!i0.value);}}
-var sx=0,sy=0,moved=0,t0=0,on=0,ht=0,held=0;
-document.addEventListener('touchstart',function(e){var p=e.target.closest&&e.target.closest('[data-rpad]');if(!p){on=0;return;}on=1;moved=0;sx=e.touches[0].clientX;sy=e.touches[0].clientY;t0=Date.now();open();held=0;clearTimeout(ht);ht=setTimeout(function(){if(on&&!moved){held=1;send('HOLD');}},1000);},{passive:true});
-document.addEventListener('touchmove',function(e){if(!on)return;var x=e.touches[0].clientX,y=e.touches[0].clientY,dx=x-sx,dy=y-sy,ax=Math.abs(dx),ay=Math.abs(dy);if(ax<45&&ay<45)return;clearTimeout(ht);send(ax>ay?(dx>0?'RIGHT':'LEFT'):(dy>0?'DOWN':'UP'));moved=1;sx=x;sy=y;},{passive:true});
-document.addEventListener('touchend',function(){if(!on)return;on=0;clearTimeout(ht);if(held){held=0;buzz();return;}if(!moved&&Date.now()-t0<600)send('OK');},{passive:true});
+var sx=0,sy=0,moved=0,t0=0,on=0,ht=0,held=0,far=0;
+document.addEventListener('touchstart',function(e){var p=e.target.closest&&e.target.closest('[data-rpad]');if(!p){on=0;return;}on=1;moved=0;far=0;sx=e.touches[0].clientX;sy=e.touches[0].clientY;t0=Date.now();open();held=0;clearTimeout(ht);ht=setTimeout(function(){if(on&&!moved&&far<=20){held=1;send('HOLD');}},1000);},{passive:true});
+document.addEventListener('touchmove',function(e){if(!on)return;var x=e.touches[0].clientX,y=e.touches[0].clientY,dx=x-sx,dy=y-sy,ax=Math.abs(dx),ay=Math.abs(dy);if(Math.max(ax,ay)>far)far=Math.max(ax,ay);if(ax<45&&ay<45)return;clearTimeout(ht);send(ax>ay?(dx>0?'RIGHT':'LEFT'):(dy>0?'DOWN':'UP'));moved=1;sx=x;sy=y;},{passive:true});
+document.addEventListener('touchend',function(){if(!on)return;on=0;clearTimeout(ht);if(held){held=0;buzz();return;}if(!moved&&far<=12&&Date.now()-t0<400)send('OK');},{passive:true});
 })();
 (function(){var dot=null;function pos(p,t){var r=p.getBoundingClientRect();dot.style.left=(t.clientX-r.left)+'px';dot.style.top=(t.clientY-r.top)+'px';}
 document.addEventListener('touchstart',function(e){var p=e.target.closest&&e.target.closest('.rm-pad');if(!p)return;if(dot)dot.remove();dot=document.createElement('i');dot.className='rm-dot';p.appendChild(dot);pos(p,e.touches[0]);},{passive:true});
@@ -2022,13 +2027,34 @@ async function provIds(env, kind, id) {
   return ids;
 }
 const mineOf = (ids) => { const m = []; for (const pid of ids || []) { const s = svcByProvider(pid); if (s && !m.includes(s.id)) m.push(s.id); } return m.sort((a, b) => SERVICES.findIndex((s) => s.id === a) - SERVICES.findIndex((s) => s.id === b)); };
+// "Not interested" teaches the rows (18 Dec 2026). A title that TMDB lists as similar to two or more titles this household turned down
+// is left out, unless two or more of their own titles (hearts, Queue, purchases) point to it. Their own titles are never left out.
+// cache = the look-alike lists kept in D1 (recs). mine = true on a phone: only that person's no's count (plus the TV's and
+// "Remove forever"); on the TV everybody's count.
+function nopeVeto(env, cache, mine) {
+  const S = env.S, u = S.u || 'tv';
+  const tally = (keys) => { const m = new Map(); for (const k of keys) for (const a of cache.get(k) || []) { const ck = a[0] + ':' + a[1]; m.set(ck, (m.get(ck) || 0) + 1); } return m; };
+  const negs = [...new Set([...S.never.keys(), ...Object.keys(S.nope || {}).filter((w) => !mine || w === u || w === 'tv').flatMap((w) => [...S.nope[w].keys()])])].filter((k) => /^(movie|tv):[0-9]+$/.test(k));
+  const negN = tally(negs);
+  if (!negN.size) return () => false;
+  const own = new Set([...(env.OWN || []).map((x) => x.kind + ':' + x.id), ...Object.values(S.loved || {}).flatMap((m) => [...m.keys()]), ...S.our.keys()].filter((k) => !S.hide.has(k)));
+  const posN = tally(own);
+  return (ck) => !own.has(ck) && (negN.get(ck) || 0) >= 2 && (posN.get(ck) || 0) < 2;
+}
+async function recsCache(env) {
+  const m = new Map();
+  for (const r of ((await env.DB.prepare('SELECT kind,tid,data FROM recs').all().catch(() => null)) || {}).results || []) { try { m.set(r.kind + ':' + r.tid, JSON.parse(r.data)); } catch (e) {} }
+  return m;
+}
 async function taste(c, budget) {
   budget = budget || { recs: 6, prov: 12 };
   const env = c.env, S = env.S, db = env.DB, u = S.u || 'tv';
   const seeds = new Map();
   const add = (kind, id, title, wMe, wTwo) => { const k = kind + ':' + id; if (S.hide.has(k)) return; const s = seeds.get(k) || { k, title, me: 0, two: 0 }; s.me += wMe; s.two += wTwo; seeds.set(k, s); };
-  for (const x of env.OWN || []) add(x.kind, x.id, nameOf(x), 4, 4);
-  for (const who of Object.keys(S.loved)) for (const r of S.loved[who].values()) add(r.kind, r.tid, r.title, who === u ? 5 : 2, 4);
+  for (const x of env.OWN || []) add(x.kind, x.id, nameOf(x), 3, 3);
+  // Hearts count most (18 Dec 2026): your own 8, hearts given on the TV 6 (and every heart 6 when the TV asks), another person's 2,
+  // and a heart younger than 14 days counts one and a half times. Purchases 3, Queue 2.
+  for (const who of Object.keys(S.loved)) for (const r of S.loved[who].values()) add(r.kind, r.tid, r.title, (who === u ? 8 : who === 'tv' || u === 'tv' ? 6 : 2) * (Date.now() - r.at < 14 * 864e5 ? 1.5 : 1), 6);
   for (const r of S.our.values()) add(r.kind, r.tid, r.title, 2, 2.5);
   for (const r of S.together.values()) add(r.kind, r.tid, r.title, 2, 2);
   const negs = [...new Set([...S.never.keys(), ...Object.values(S.nope || {}).flatMap((m) => [...m.keys()])])].filter((k) => /^(movie|tv):[0-9]+$/.test(k));
@@ -2056,6 +2082,7 @@ async function taste(c, budget) {
   };
   const LEAN = { me: lean(true), two: lean(false) };
   const bad = (ck) => seeds.has(ck) || S.hide.has(ck) || (env.OWNSET && env.OWNSET.has(ck));
+  const VETO = { me: nopeVeto(env, cache, true), two: nopeVeto(env, cache, false) };
   const score = (field) => {
     const sc = new Map();
     for (const s of seeds.values()) {
@@ -2071,7 +2098,7 @@ async function taste(c, budget) {
       });
     }
     for (const nk of negs) { const list = cache.get(nk); if (!list) continue; list.forEach((a, i) => { const e = sc.get(a[0] + ':' + a[1]); if (e) e.v -= 2 * (1 - i / 30); }); }
-    return [...sc.values()].filter((e) => e && e.v > 0).map((e) => ({ ...e, v: e.v * (1 + 0.5 * Math.min(e.n - 1, 4)) * (e.n >= 2 ? 1 : 0.35) * Math.min(1, ...(e.x.genre_ids || []).map((g) => LEAN[field].get(g) || 1)) })).sort((a, b) => b.v - a.v);
+    return [...sc.values()].filter((e) => e && e.v > 0 && !VETO[field](e.ck)).map((e) => ({ ...e, v: e.v * (1 + 0.5 * Math.min(e.n - 1, 4)) * (e.n >= 2 ? 1 : 0.6) * Math.min(1, ...(e.x.genre_ids || []).map((g) => LEAN[field].get(g) || 1)) })).sort((a, b) => b.v - a.v);
   };
   const TGi = S.u && (likesOf(S.u).length || avoidsOf(S.u).length) ? await tasteGenres(env).catch(() => null) : null;
   const me = c.u ? score('me').filter((e) => !(e.x.genre_ids || []).some((g) => avoidsOf(S.u).includes(g))).map((e) => (TGi ? { ...e, v: e.v * (1 + Math.max(0, fitG(TGi, e.x.genre_ids || []))) } : e)).sort((a, b) => b.v - a.v) : [], two = score('two').filter((e) => !notTwo(e));
@@ -2098,7 +2125,7 @@ async function taste(c, budget) {
   await jwmLoad(env);
   const mo = (k) => jwFix({ mine: mineOf(pmap.get(k)), other: [] }, k).mine;
   const pick = (list, n) => list.filter((e) => mo(e.ck).length).slice(0, n).map((e) => ({ ...e.x, svc: mo(e.ck)[0] }));
-  return { forMe: pick(me, 20), forTwo: pick(two, 20), because: { label: blabel, items: pick(bl, 20) }, seeds: seeds.size, cached: cache.size, missing: order.filter((k) => !cache.has(k)).length, provNeed: want.filter((k) => !pmap.has(k)).length };
+  return { veto: VETO[c.u ? 'me' : 'two'], forMe: pick(me, 20), forTwo: pick(two, 20), because: { label: blabel, items: pick(bl, 20) }, seeds: seeds.size, cached: cache.size, missing: order.filter((k) => !cache.has(k)).length, provNeed: want.filter((k) => !pmap.has(k)).length };
 }
 
 const PLAY_PKG = { netflix: 'com.netflix.ninja', hbomax: 'com.hbo.hbonow', hulu: 'com.hulu.plus', appletv: 'com.apple.atve.amazon.appletv', prime: 'com.amazon.firebat', paramount: 'com.cbs.ott', peacock: 'com.peacock.peacockfiretv', britbox: 'com.britbox.us.firetv', disney: 'com.disney.disneyplus', pbs: 'com.pbs.video' };
@@ -2608,9 +2635,10 @@ export default {
       const ck = ((req.headers.get('cookie') || '').match(/(?:^|;\s*)os_c=([A-Z.]*)/) || [])[1];
       const OC = Array.isArray(S.prefs.countries) ? S.prefs.countries.filter((k) => COUNTRIES.some((x) => x[0] === k)) : ck === undefined ? DEF_OC : ck.split('.').filter((k) => COUNTRIES.some((x) => x[0] === k));
       const OWN = (own || []).map((x) => ({ ...x, kind: x.kind || 'movie' }));
-      const MARVEL = new Set(S.prefs.nomarvel === true ? await marvelIds(env, ctx).catch(() => []) : []);
+      const HM = S.prefs.nomarvel === true ? await marvelIds(env).catch(() => null) : null;
+      const MARVEL = new Set(HM ? HM.ids : []);
       const __al = /^\/(api|peek)\//.test(m[2] || '') ? null : await alertActive(env).catch(() => null);
-      const renv = Object.assign(Object.create(env), { OC, NOANIM: S.prefs.noanim !== false, NOREAL: S.prefs.noreal !== false, NOMARVEL: S.prefs.nomarvel === true, OWN, OWNSET: new Set(OWN.map((x) => x.kind + ':' + x.id)), S, MARVEL, __alert: __al });
+      const renv = Object.assign(Object.create(env), { OC, NOANIM: S.prefs.noanim !== false, NOREAL: S.prefs.noreal !== false, NOMARVEL: S.prefs.nomarvel === true, OWN, OWNSET: new Set(OWN.map((x) => x.kind + ':' + x.id)), S, MARVEL, __heroStale: !!(HM && HM.stale), __alert: __al });
       const c = { tv: m[1] === 'tv', base: '/' + m[1], env: renv, ctx, shot: url.searchParams.has('shot'), card: url.searchParams.get('card') || '', u };
       const sub = m[2] || '';
       const sid = svc(url.searchParams.get('s') || '') ? url.searchParams.get('s') : null;
@@ -2638,6 +2666,10 @@ export default {
         let st = 'off';
         if (c.env.S.u && aiPicksOn(c.env)) { const ask = pickAsk(c.env); st = (await c.env.UI.get(ask.key).catch(() => null)) ? 'cached' : await pickBuild(c.env, ask).catch((e) => 'error ' + e); }
         return new Response(String(st), { headers: { 'cache-control': 'no-store' } });
+      }
+      if (sub === '/api/herowarm') {
+        const n = c.env.__heroStale ? await heroBuild(c.env).catch((e) => 'error ' + e) : 'fresh';
+        return new Response(String(n), { headers: { 'cache-control': 'no-store' } });
       }
       if (sub === '/api/arrwarm') {
         const n = await arrFetch(c.env).catch((e) => 'error ' + e);
