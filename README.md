@@ -4,7 +4,7 @@
 
 <p align="center"><b>Every streaming service inside one home screen. No more hopping from app to app.</b></p>
 
-<p align="center"><a href="https://boing.land/our-screen/"><b>boing.land/our-screen</b></a> · <a href="https://boing.land/our-screen/#film">Watch it on a real TV</a> · <a href="https://boing.land/our-screen/setup/">Set it up, step by step</a> · Free · Fire TV Stick</p>
+<p align="center"><a href="https://unfunded.ai/our-screen/"><b>unfunded.ai/our-screen</b></a> · <a href="https://unfunded.ai/our-screen/#film">Watch it on a real TV</a> · <a href="https://unfunded.ai/our-screen/setup/">Set it up, step by step</a> · Free · Fire TV Stick</p>
 
 ---
 
@@ -50,13 +50,13 @@ Works with Netflix, Prime Video, Disney+, Hulu, HBO Max, Apple TV, Paramount+, P
 - A free [TMDB](https://www.themoviedb.org/settings/api) key, the film database
 - A Windows computer, once, to put the app on the stick
 
-**The easy way:** follow the plain-words guide at [boing.land/our-screen/setup](https://boing.land/our-screen/setup/), with a picture of where you are at every step. Or paste one line into Claude on your computer and let it do the work: the guide shows how.
+**The easy way:** follow the plain-words guide at [unfunded.ai/our-screen/setup](https://unfunded.ai/our-screen/setup/), with a picture of where you are at every step. Or paste one line into Claude on your computer and let it do the work: the guide shows how.
 
 ## Set it up
 
 ### Step 1 · Put Our Screen on Cloudflare
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/boing-land/our-screen/tree/main/server)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/unfunded-ai/our-screen/tree/main/server)
 
 Press the button and follow Cloudflare's steps. When it asks for secrets, fill in:
 
@@ -132,6 +132,6 @@ Our Screen is not affiliated with Amazon, Netflix, Disney, Apple or any streamin
 
 ---
 
-<p align="center"><a href="https://boing.land/our-screen/"><b>boing.land/our-screen</b></a> · <a href="https://boing.land/apps/">All the apps</a> · <a href="https://boing.land/journal/">Journal</a> · <a href="LICENSE">License</a></p>
+<p align="center"><a href="https://unfunded.ai/our-screen/"><b>unfunded.ai/our-screen</b></a> · <a href="https://unfunded.ai/apps/">All the apps</a> · <a href="https://unfunded.ai/journal/">Journal</a> · <a href="LICENSE">License</a></p>
 
-<p align="center">Free for personal use (PolyForm Noncommercial 1.0.0): read it, change it, share it, just don't sell it.<br>Made at <a href="https://boing.land"><b>boing.land</b></a>. Real software by one person.</p>
+<p align="center">Free for personal use (PolyForm Noncommercial 1.0.0): read it, change it, share it, just don't sell it.<br>Made at <a href="https://unfunded.ai"><b>unfunded.ai</b></a>. Real software by one person.</p>
